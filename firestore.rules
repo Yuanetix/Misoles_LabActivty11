@@ -1,0 +1,68 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function ownsAccount(userId) {
+      return isAuthenticated()
+        && request.auth.uid == userId
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function validStringLength(value, minLen, maxLen) {
+      return value is string
+        && value.size() >= minLen
+        && value.size() <= maxLen;
+    }
+
+    function isValidCloudinaryUrl(url) {
+      return validStringLength(url, 1, 2048)
+        && url.matches('https://res[.]cloudinary[.]com/.*');
+    }
+
+    function isValidStudent(data) {
+      return hasRequiredFields(['name', 'course'])
+        && hasOnlyAllowedFields(['name', 'course'])
+        && validStringLength(data.name, 1, 80)
+        && validStringLength(data.course, 1, 80);
+    }
+
+    function isValidUpload(data) {
+      return hasRequiredFields(['imageUrl', 'publicId', 'createdAt'])
+        && hasOnlyAllowedFields(['imageUrl', 'publicId', 'createdAt'])
+        && isValidCloudinaryUrl(data.imageUrl)
+        && validStringLength(data.publicId, 1, 500)
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    match /users/{userId}/students/{studentId} {
+      allow read, delete: if ownsAccount(userId);
+      allow create, update: if ownsAccount(userId)
+        && isValidStudent(request.resource.data);
+    }
+
+    match /users/{userId}/uploads/{uploadId} {
+      allow read, delete: if ownsAccount(userId);
+      allow create: if ownsAccount(userId)
+        && isValidUpload(request.resource.data);
+      allow update: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
